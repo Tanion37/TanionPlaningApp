@@ -1,7 +1,9 @@
 """Периодические задачи: новая копия по календарю, не сдвиг той же карточки.
 
 Следующий старт – по сетке от первичной даты серии (start исходной карточки),
-не от даты выполнения и не «завтра». День / неделя / месяц / год.
+не от даты выполнения. Неделя / месяц / год остаются на этой сетке.
+«Каждый день»: если слот сетки сегодня или раньше, копия стартует завтра.
+Пропущенные дни в тот же день не догоняются.
 Пока в серии есть открытый экземпляр, следующий не появится.
 Отмена последнего останавливает серию.
 Если снова открыт неавтоспавн, лишние автокопии снимаются.
@@ -74,6 +76,17 @@ def next_aligned_start(primary: date, period: str, after: date) -> date:
 def next_copy_start(primary: date, period: str, after: date) -> date:
     """Старт новой копии по сетке от первичной даты, не от выполнения."""
     return next_aligned_start(primary, period, after)
+
+
+def hold_daily_until_tomorrow(period: str, grid_start: date, today: date) -> date:
+    """Ежедневная серия не показывает следующий слот в день выполнения.
+
+    Сетка дня, который уже наступил или прошёл, сдвигается на завтра.
+    Будущий слот и остальные периоды не двигаются.
+    """
+    if period == PERIOD_DAY and grid_start <= today:
+        return today + timedelta(days=1)
+    return grid_start
 
 
 def ensure_task_series(task: Task) -> bool:
@@ -303,6 +316,12 @@ def spawn_periodic_copies(store, today: date | None = None) -> tuple[list[Task],
             continue
         primary = _series_primary(members, today)
         after = _last_scheduled_start(members, primary)
-        new_start = next_copy_start(primary, period, after)
-        created.append(_make_copy(store, latest, new_start, today))
+        grid_start = next_copy_start(primary, period, after)
+        new_start = hold_daily_until_tomorrow(period, grid_start, today)
+        copy = _make_copy(store, latest, new_start, today)
+        if period == PERIOD_DAY and new_start > today:
+            from .tags import INBOX_TAG
+
+            copy.add_tag(INBOX_TAG)
+        created.append(copy)
     return created, bool(created or stale or repaired)
