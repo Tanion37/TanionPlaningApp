@@ -1474,6 +1474,7 @@ class MainWindow(QMainWindow):
         self._periodic_timer.setInterval(60 * 1000)
         self._periodic_timer.timeout.connect(self._on_periodic_timer)
         self._periodic_timer.start()
+        QTimer.singleShot(8000, self._github_backup_tick)
         self._install_xlsx_live_reload()
         self._apply_theme_chrome()
         self._update_thread: QThread | None = None
@@ -1577,6 +1578,7 @@ class MainWindow(QMainWindow):
     def _poll_xlsx_mtime(self) -> None:
         if self.demo_mode:
             return
+        self._take_grok_inbox()
         with self._xlsx_flag_lock:
             if self._own_xlsx_saves:
                 return
@@ -1811,6 +1813,29 @@ class MainWindow(QMainWindow):
             self.request_save()
         if date_changed or inbox_changed or rolled:
             self.reload_boards()
+        self._github_backup_tick()
+
+    def _github_backup_tick(self) -> None:
+        if self.demo_mode:
+            return
+        from .github_backup import maybe_start
+
+        maybe_start()
+
+    def _take_grok_inbox(self) -> None:
+        from .grok_inbox import import_pending
+
+        try:
+            created = import_pending(self.store, executor_names=self._executor_names())
+        except Exception:
+            log.warning("приём задач от Grok не удался", exc_info=True)
+            return
+        if not created:
+            return
+        for task in created:
+            append_log("created", task, source="grok", detail="очередь Grok")
+            self._note_task_change(task, action="upsert")
+        self.reload_boards()
 
     def reload_boards(self) -> None:
         self._rebuild_visible_board()
